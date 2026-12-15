@@ -68,6 +68,9 @@ regime:
   vix_term_hostile_ratio: 1.00           # VIX / VIX3M
   vix_term_benign_ratio: 0.95
   credit_sma_days: 100                   # HYG/IEF ratio vs its SMA
+  credit_source: hyg_ief                 # hyg_ief (approved) | hy_oas (FRED fallback, no price feed needed)
+  trend_slope_days: 20                   # "200-day average rising" = higher than 20 trading days ago
+  index_symbol: SPY
   hostile_blocks_high_longs: true
 
 # ---------------------------------------------------------------------
@@ -223,6 +226,10 @@ process:
                            entry_trigger, stop, target, time_limit, size_math, themes]
   require_red_team: true
   min_red_team_score: 0                  # red-team score is informational; risk engine decides
+  # LOW-tier rule trades (trend filter, rebalance, contribution) carry no forecast,
+  # so they skip only these fields. Everything else is still required.
+  mechanical_setups: [L_trend_filter, L_rebalance, L_contribution, L_derisk]
+  mechanical_exempt_fields: [probability, timeframe, target, red_team]
 
 journal:
   retire_strategy_min_trades: 30         # negative expectancy after 30+ trades -> retire

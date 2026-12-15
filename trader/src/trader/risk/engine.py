@@ -144,7 +144,13 @@ class RiskEngine:
 
     def _check_ticket_complete(self, t: Ticket, now: datetime, v):
         missing = []
-        for f in self.limits.process.ticket_required_fields:
+        proc = self.limits.process
+        exempt: set[str] = set()
+        if t.tier == TierName.LOW and t.setup in proc.mechanical_setups:
+            exempt = set(proc.mechanical_exempt_fields)
+        for f in proc.ticket_required_fields:
+            if f in exempt:
+                continue
             if f == "probability":
                 if t.probability is None or not (0 < t.probability < 1):
                     missing.append("probability (0-1 exclusive)")
@@ -169,14 +175,14 @@ class RiskEngine:
                     missing.append(f)
         if missing:
             v.append(Violation("INCOMPLETE_TICKET", "missing/invalid: " + ", ".join(missing)))
-        if self.limits.process.require_red_team and t.red_team is None:
+        if proc.require_red_team and t.red_team is None and "red_team" not in exempt:
             v.append(Violation("NO_RED_TEAM", "red-team review is required"))
         if t.setup not in self._setups_for(t.tier):
             v.append(Violation("UNKNOWN_SETUP", f"setup {t.setup!r} is not defined for {t.tier.value}"))
 
     def _setups_for(self, tier: TierName) -> set[str]:
         if tier == TierName.LOW:
-            return {"L_strategic", "L_trend_filter", "L_rebalance", "L_contribution"}
+            return {"L_strategic", *self.limits.process.mechanical_setups}
         cfg = self.limits.tier(tier)
         extra = {"TAIL_HEDGE"} if tier == self.limits.portfolio.tail_hedge.funded_by else set()
         return set(cfg.setups) | extra
@@ -362,8 +368,9 @@ class RiskEngine:
                 cash_eq = sum(p.value for p in tier.positions if p.symbol in cfg.cash_equivalents)
                 if tier.cash + cash_eq - t.cost() < tier.equity * cfg.min_cash:
                     v.append(Violation("MIN_CASH", "LOW cash + T-bills would fall below 5%"))
+            # The cash sleeve absorbs weight freed by the trend filter, so it has no cap.
             cap = sleeve.weight * (1 + cfg.sleeve_rebalance_relative_band)
-            if new_value > tier.equity * cap + 0.01:
+            if sleeve.kind != "cash" and new_value > tier.equity * cap + 0.01:
                 v.append(Violation("MAX_POSITION", f"{t.symbol} would exceed its sleeve band ({cap:.1%})"))
             return
 

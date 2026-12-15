@@ -94,6 +94,9 @@ class Regime(Strict):
     vix_term_hostile_ratio: float
     vix_term_benign_ratio: float
     credit_sma_days: int
+    credit_source: Literal["hyg_ief", "hy_oas"]
+    trend_slope_days: int = Field(gt=0)
+    index_symbol: str
     hostile_blocks_high_longs: bool
 
     @model_validator(mode="after")
@@ -287,6 +290,15 @@ class Process(Strict):
     ticket_required_fields: list[str]
     require_red_team: Literal[True]
     min_red_team_score: float
+    mechanical_setups: list[str]
+    mechanical_exempt_fields: list[Literal["probability", "timeframe", "target", "red_team"]]
+
+    @model_validator(mode="after")
+    def _mechanical_low_only(self):
+        bad = [s for s in self.mechanical_setups if not s.startswith("L_")]
+        if bad:
+            raise ValueError(f"only LOW-tier setups (L_*) may be mechanical: {bad}")
+        return self
 
 
 class Journal(Strict):

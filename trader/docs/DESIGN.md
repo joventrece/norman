@@ -166,18 +166,33 @@ always allowed, even when a tier is halted or killed, so the engine can never tr
 - **Calendar coverage:** each blackout event type must have known dates at least 35 days ahead. Otherwise the risk engine rejects affected tickets with `CALENDAR_UNKNOWN`. An unknown CPI date blocks everything; unknown WASDE dates block only ag-tagged tickets.
 - Fetch errors redact API keys. Requests use the generic default user-agent.
 
-## 8. Known limits
+## 8. Regime model and LOW engine
+
+**Regime** (`trader.regime`): a pure function of SPY closes, VIX, VIX3M and credit (HYG/IEF ratio by default, or HY OAS from FRED via `regime.credit_source`). The worst of the four components sets the regime. It raises on missing or stale inputs, so there is no "assume benign". `regime_from_store()` runs `require_fresh()` first. The curve shape (10y–2y) is reported for context only.
+
+**LOW** (`trader.low`):
+- **Trend filter:** state per equity sleeve, with the 1% hysteresis band. Evaluated at month-end, with an emergency cut mid-month and no mid-month restores. The first evaluation inside the band starts at reduced weight.
+- **Target weights:** freed weight goes to SGOV.
+- **Plans:** contribution (buys only, most underweight first), trend change, de-risk (drawdown ≥ 10%), and the quarter-end band check (±25%). All use whole shares, and no non-cash buy may take cash + T-bills under 5%.
+- **Tax:** every sell carries an estimated taxable gain.
+- **Re-risking:** `clear_derisk()` needs your approval *and* every equity sleeve back on trend.
+- **Tickets:** `plan_to_tickets()` emits sells first, then buys. The LOW rule setups (`L_trend_filter`, `L_rebalance`, `L_contribution`, `L_derisk`) are exempt only from probability, timeframe, target and red-team, since they carry no forecast. The config refuses any exemption for non-LOW setups or other fields.
+- **Cash sleeve:** SGOV has no sleeve cap in the risk engine, because it absorbs the weight the trend filter frees.
+
+**Tier allocation** (`trader.allocation`): each deposit fills the most underweight healthy tier first. If no tier is underweight, it's split 60/30/10. Halted, killed, review or de-risked tiers are skipped (Proposal A). A full rebalance triggers at more than 7pp drift, only trims into healthy tiers, and always carries a tax-review note.
+
+## 9. Known limits
 
 - **Backtests:** the LLM thesis and discovery layers can't be backtested honestly, because the model already knows what happened. Backtests cover LOW in full, MEDIUM's systematic setups, and HIGH's mechanical rules on a theme list fixed in advance (labeled illustrative). Phase 2 paper trading is the real test of judgment.
 - **Small accounts:** the MEDIUM 10% cap usually binds before 1% risk, so real risk per trade is often about 0.5%. HIGH's $70 options budget limits it to narrow spreads.
 - **Tail hedge size:** the hedge is small (about one XSP spread per quarter). It's a partial hedge, not full insurance.
 
-## 9. Build plan
+## 10. Build plan
 
 1. ✅ Config, domain models, risk engine, violation tests.
 2. ✅ Journal (append-only SQLite, hash chain) and unit-value NAV accounting.
 3. ✅ Data layer, Phase 1: FRED, CFTC, EIA, Sharadar/CSV prices, macro calendar, freshness checks. (Schwab quotes after API approval; dashboards next.)
-4. Regime model, LOW engine, MEDIUM/HIGH scanners, contribution and rebalance planner.
+4. ✅ Regime model, LOW engine, tier contribution and rebalance planner. (MEDIUM/HIGH scanners next.)
 5. Backtester (shares the risk engine; commissions, slippage, $1k/month contributions).
 6. LLM research and red-team agents.
 7. Telegram approval service, paper simulator, Schwab adapter, kill switch, token-expiry reminder.
