@@ -449,6 +449,9 @@ class RiskEngine:
         b = self.limits.blackouts
         window = timedelta(hours=b.hours_before_report)
         tags = set(t.themes)
+        for gap in state.calendar_gaps:
+            if gap in b.global_events or (gap in b.tagged_events and tags & set(b.tagged_events[gap])):
+                v.append(Violation("CALENDAR_UNKNOWN", f"upcoming {gap} dates unknown; can't check blackout"))
         for ev in state.events:
             if not (now <= ev.at <= now + window):
                 continue

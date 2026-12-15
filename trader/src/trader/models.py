@@ -199,6 +199,7 @@ class PortfolioState(Model):
     regime: Literal["benign", "caution", "hostile"]
     stress_projected_loss: float = 0.0
     events: list[ScheduledEvent] = []
+    calendar_gaps: list[str] = []      # event types with unknown upcoming dates (fail closed)
     rollout_phase: int = 1
 
     @property

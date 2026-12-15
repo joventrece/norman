@@ -1,0 +1,19 @@
+# Manual calendar entries and overrides (America/New_York times).
+#
+# Use this for anything the automated sources can't fetch:
+#   - WASDE dates (USDA publishes the year's schedule each autumn)
+#   - CPI / jobs report dates if FRED_API_KEY isn't set (BLS blocks automated access)
+#   - EIA holiday shifts: cancel the rule-generated slot and add the real one
+#
+# Until WASDE dates are entered here, agriculture-tagged tickets are blocked
+# with CALENDAR_UNKNOWN. That is intended: unknown calendar = no trade.
+#
+# Format:
+# events:
+#   - {name: WASDE, at: "2027-01-12 12:00"}
+#   - {name: CPI,   at: "2027-01-13 08:30"}
+# cancel:
+#   - {name: EIA_PETROLEUM_WEEKLY, at: "2026-12-30 10:30"}
+
+events: []
+cancel: []

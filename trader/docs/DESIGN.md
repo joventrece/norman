@@ -11,7 +11,7 @@ The agent drafts, checks and journals trades across three Schwab accounts
 ```mermaid
 flowchart LR
     subgraph Data["Data layer"]
-        MKT[Schwab quotes/chains<br/>Norgate history]
+        MKT[Schwab quotes/chains<br/>Sharadar history]
         MACRO[FRED · EIA · USDA · CFTC COT<br/>NOAA · calendar]
         ALT[EDGAR · arXiv · GitHub · USAspending<br/>patents · jobs · trends]
     end
@@ -54,7 +54,7 @@ flowchart LR
 | Q6 | Hosted on a small Linux VPS with Docker Compose. |
 | Q7 | Approvals via Telegram, whitelisted chat ID, HMAC-signed buttons. |
 | Q8 | Tickets sent only 10:00–11:30 and 15:00–15:45 ET. |
-| Q9 | Data: free sources + Norgate (survivorship-free history). |
+| Q9 | Data: free sources + **Sharadar via Nasdaq Data Link** (survivorship-free, includes delisted). Replaced Norgate, which only runs on Windows. |
 | Q10 | Claude API, $50/month hard cap. Hitting the cap pauses drafting, never risk checks. |
 | Q11 | Stress test: alert at 20% projected total loss, block risk-adding tickets at 25%. |
 | Q12 | Drawdown on unit-value (time-weighted) NAV. Daily loss vs prior close incl. unrealized. |
@@ -127,7 +127,7 @@ always allowed, even when a tier is halted or killed, so the engine can never tr
 | NO_SHORTING, NO_LEVERAGE, INSTRUMENT_NOT_ALLOWED, INVERSE_REGIME, OPTION_* , HOSTILE_REGIME | Instruments |
 | BAD_STOP, RISK_PER_TRADE, MAX_OPEN_RISK, MAX_POSITION, MAX_POSITIONS, SECTOR_CAP, INSUFFICIENT_CASH, MIN_CASH | Sizing |
 | THEME_CAP, THEME_RISK_CAP, AVERAGING_DOWN, SIZE_UP_AFTER_LOSS, WIDENED_STOP, STRESS_BLOCK, TAIL_HEDGE_BUDGET | Portfolio discipline |
-| EVENT_BLACKOUT, EARNINGS_BLACKOUT | Calendar |
+| EVENT_BLACKOUT, EARNINGS_BLACKOUT, CALENDAR_UNKNOWN | Calendar |
 | STALE_DATA, MARKET_ORDER, TICKET_EXPIRED, PRICE_MOVED, OUTSIDE_ORDER_WINDOW | Execution |
 
 ## 6. Journal and NAV
@@ -144,17 +144,39 @@ always allowed, even when a tier is halted or killed, so the engine can never tr
 - Every NAV update needs the equity of all three tiers, otherwise it fails closed.
 - `tier_dollar_limits()` recomputes each tier's dollar limits after every deposit (e.g. MEDIUM risk per trade: $105 → $115 after a $1,000 deposit).
 
-## 7. Known limits
+## 7. Data layer
+
+`python -m trader.data refresh` runs nightly; `python -m trader.data status` shows freshness. Sources are configured in `config/data.yaml`, and keys come from environment variables only.
+
+| Dataset | Source | Key | Used for |
+|---|---|---|---|
+| VIX, VIX3M, HY OAS, Treasury yields, 10y–2y, fed funds, dollar, WTI | FRED public CSV | none | Regime model (vol, term structure, credit, curve) |
+| Commitments of Traders, 8 markets (WTI, natgas, gold, silver, copper, corn, soybeans, wheat) | CFTC Socrata, disaggregated | none | M3 positioning percentile |
+| Crude, gasoline, distillate stocks; natgas storage | EIA API v2 | `EIA_API_KEY` | M3 inventory vs 5-yr seasonal |
+| Daily OHLCV, survivorship-free | Sharadar SEP/SFP (or CSV import) | `NASDAQ_DATA_LINK_API_KEY` | Indicators, LOW trend filter, backtests |
+| FOMC dates | federalreserve.gov (parsed) | none | Blackouts |
+| CPI, NFP, PCE dates | FRED release calendar; BEA page for PCE; manual file | `FRED_API_KEY` | Blackouts |
+| EIA weekly report slots | Rule (Wed/Thu 10:30 ET) + manual holiday shifts | none | Energy blackouts |
+| WASDE dates | `config/calendar.yaml` (manual) | none | Ag blackouts |
+
+**Fail-closed behaviour**
+- Every batch is validated before it's written. Unsorted or duplicate dates, future dates, non-positive prices, impossible OHLC bars, or COT positions larger than open interest all reject the write. Daily moves over 40% are flagged as warnings, since real crashes happen.
+- One source failing doesn't stop the others. The failure is logged, and the data simply ages.
+- `status()` marks a dataset stale past its age limit (business days for daily data, calendar days for weekly). `require_fresh()` raises `StaleData`, and anything acting on data must call it first.
+- **Calendar coverage:** each blackout event type must have known dates at least 35 days ahead. Otherwise the risk engine rejects affected tickets with `CALENDAR_UNKNOWN`. An unknown CPI date blocks everything; unknown WASDE dates block only ag-tagged tickets.
+- Fetch errors redact API keys. Requests use the generic default user-agent.
+
+## 8. Known limits
 
 - **Backtests:** the LLM thesis and discovery layers can't be backtested honestly, because the model already knows what happened. Backtests cover LOW in full, MEDIUM's systematic setups, and HIGH's mechanical rules on a theme list fixed in advance (labeled illustrative). Phase 2 paper trading is the real test of judgment.
 - **Small accounts:** the MEDIUM 10% cap usually binds before 1% risk, so real risk per trade is often about 0.5%. HIGH's $70 options budget limits it to narrow spreads.
 - **Tail hedge size:** the hedge is small (about one XSP spread per quarter). It's a partial hedge, not full insurance.
 
-## 8. Build plan
+## 9. Build plan
 
 1. ✅ Config, domain models, risk engine, violation tests.
 2. ✅ Journal (append-only SQLite, hash chain) and unit-value NAV accounting.
-3. Data layer, Phase 1: Schwab market data, Norgate, FRED, EIA, CFTC, calendar. Dashboards.
+3. ✅ Data layer, Phase 1: FRED, CFTC, EIA, Sharadar/CSV prices, macro calendar, freshness checks. (Schwab quotes after API approval; dashboards next.)
 4. Regime model, LOW engine, MEDIUM/HIGH scanners, contribution and rebalance planner.
 5. Backtester (shares the risk engine; commissions, slippage, $1k/month contributions).
 6. LLM research and red-team agents.
