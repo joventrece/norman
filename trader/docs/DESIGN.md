@@ -130,16 +130,30 @@ always allowed, even when a tier is halted or killed, so the engine can never tr
 | EVENT_BLACKOUT, EARNINGS_BLACKOUT | Calendar |
 | STALE_DATA, MARKET_ORDER, TICKET_EXPIRED, PRICE_MOVED, OUTSIDE_ORDER_WINDOW | Execution |
 
-## 6. Known limits
+## 6. Journal and NAV
+
+**Journal** (`trader.journal`): one SQLite table and one row per event. Events include ticket drafted, red-team, risk decision, approval sent / approved / declined / expired, order placed / cancelled / rejected, fill, position closed, outcome, deposit, withdrawal, NAV mark, status change, kill switch, config change, theme flagged and note.
+- **Append-only:** triggers abort any UPDATE or DELETE.
+- **Hash chain:** each row stores `sha256(prev_hash + contents)`. `verify()` recomputes the chain and reports the first edited, deleted or reordered row.
+- **Anchor:** `head()` gives a `(seq, hash)` pair to send off-box daily (Telegram). `verify(anchor=…)` then also catches a full rewrite with recomputed hashes, or a truncation.
+- **Declined tickets** stay in the journal with their outcomes, flagged `shadow=True`, so the trades you passed on are scored too.
+
+**NAV** (`trader.nav`): each tier, and the total, is accounted as a unit-value fund.
+- Deposits buy units at the pre-deposit unit value, so contributions never move performance or hide a drawdown.
+- `NavBook.replay(journal)` rebuilds every ledger from DEPOSIT, WITHDRAWAL and NAV_MARK events, after verifying the chain. The journal is the single source of truth.
+- Every NAV update needs the equity of all three tiers, otherwise it fails closed.
+- `tier_dollar_limits()` recomputes each tier's dollar limits after every deposit (e.g. MEDIUM risk per trade: $105 → $115 after a $1,000 deposit).
+
+## 7. Known limits
 
 - **Backtests:** the LLM thesis and discovery layers can't be backtested honestly, because the model already knows what happened. Backtests cover LOW in full, MEDIUM's systematic setups, and HIGH's mechanical rules on a theme list fixed in advance (labeled illustrative). Phase 2 paper trading is the real test of judgment.
 - **Small accounts:** the MEDIUM 10% cap usually binds before 1% risk, so real risk per trade is often about 0.5%. HIGH's $70 options budget limits it to narrow spreads.
 - **Tail hedge size:** the hedge is small (about one XSP spread per quarter). It's a partial hedge, not full insurance.
 
-## 7. Build plan
+## 8. Build plan
 
 1. ✅ Config, domain models, risk engine, violation tests.
-2. Journal (append-only SQLite, hash chain) and unit-value NAV accounting.
+2. ✅ Journal (append-only SQLite, hash chain) and unit-value NAV accounting.
 3. Data layer, Phase 1: Schwab market data, Norgate, FRED, EIA, CFTC, calendar. Dashboards.
 4. Regime model, LOW engine, MEDIUM/HIGH scanners, contribution and rebalance planner.
 5. Backtester (shares the risk engine; commissions, slippage, $1k/month contributions).
