@@ -1,0 +1,238 @@
+# =====================================================================
+# limits.yaml — the ONE file that holds every risk limit and rule.
+#
+# Loaded and validated by trader.config at startup. Any invalid value
+# (bad type, out-of-range percentage, weights not summing to 100%,
+# unknown key) makes the agent refuse to start: fail closed.
+#
+# All percentages are decimals: 0.01 == 1%.
+# Changing a limit requires a journal note (see docs/RUNBOOK.md).
+# =====================================================================
+
+version: 1
+mode: paper            # paper | live   (live also requires rollout.phase >= 3)
+
+capital:
+  starting_capital: 35000
+  monthly_contribution: 1000
+
+# ---------------------------------------------------------------------
+# Tier allocation, contributions, rebalancing
+# ---------------------------------------------------------------------
+allocation:
+  targets: {LOW: 0.60, MEDIUM: 0.30, HIGH: 0.10}
+  # Full rebalance (selling allowed) when a tier is more than this many
+  # ABSOLUTE percentage points from target (Q13).
+  rebalance_drift_pp: 0.07
+  # Proposal A: a tier in halt / kill / review gets no contributions and
+  # no rebalance buys until the human clears the review.
+  block_inflows_to_halted_tier: true
+  # Rebalancing only trims overweight tiers into healthy underweight ones.
+  rebalance_trim_only_into_healthy: true
+  flag_tax_before_rebalance: true
+
+# ---------------------------------------------------------------------
+# Portfolio-wide risk
+# ---------------------------------------------------------------------
+portfolio:
+  drawdown_basis: unit_value_nav        # Q12: time-weighted; deposits can't hide losses
+  theme_cap: 0.25                        # max share of TOTAL portfolio in one theme
+  theme_lookthrough: full                # Proposal B: full | half | exclude_low
+  max_theme_open_risk: 0.03              # open $ risk on one theme / total portfolio
+  ai_theme_tags: [ai, semiconductors, power_utilities, datacenter_reit, copper, megacap_index]
+  stress_test:                           # Q11
+    scenarios: [dotcom_2000_02, gfc_2008, covid_2020, rates_2022]
+    alert_loss: 0.20
+    block_loss: 0.25                     # block new risk-adding tickets above this
+  tail_hedge:
+    annual_budget: 0.015                 # of total portfolio
+    funded_by: MEDIUM
+    instrument: XSP                      # mini-SPX, cash-settled, Sec. 1256
+    dte_target: 100
+    long_strike_otm: 0.05
+    short_strike_otm: 0.15
+    cheap_vix_level: 15
+    buy_trigger_vix: 18
+  no_averaging_down: true
+  no_widening_stops: true
+  no_size_up_after_losses: true
+
+regime:
+  multipliers: {benign: 1.0, caution: 0.5, hostile: 0.25}
+  trend_sma_days: 200
+  chop_efficiency_ratio_days: 14
+  chop_benign_above: 0.30
+  chop_hostile_below: 0.15
+  vix_caution_level: 20
+  vix_hostile_level: 28
+  vix_term_hostile_ratio: 1.00           # VIX / VIX3M
+  vix_term_benign_ratio: 0.95
+  credit_sma_days: 100                   # HYG/IEF ratio vs its SMA
+  hostile_blocks_high_longs: true
+
+# ---------------------------------------------------------------------
+# Calendar blackouts (Proposal F)
+# ---------------------------------------------------------------------
+blackouts:
+  hours_before_report: 24
+  global_events: [FOMC, CPI, NFP, PCE]
+  tagged_events:
+    EIA_PETROLEUM_WEEKLY: [energy]
+    EIA_NATGAS_WEEKLY: [energy]
+    WASDE: [agriculture]
+  earnings_blackout_trading_days: 5
+
+# ---------------------------------------------------------------------
+# Execution and approvals
+# ---------------------------------------------------------------------
+execution:
+  broker: schwab
+  paper_broker: internal_simulator       # Q4
+  futures_route: manual                  # Q5
+  order_type: limit
+  limit_price: mid
+  max_price_improvement: 0.002           # may walk the limit up to 0.2% while valid
+  no_orders_before_et: "09:45"
+  no_orders_after_et: "15:50"
+  allow_market_orders: false             # protective stop-market is the only exception
+  stop_order_type: stop_market_gtc       # Q16
+  max_quote_age_seconds: 900             # 15 min stale-data limit during market hours
+  reconcile_before_retry: true
+  tax_lot_method: specific_id_highest_cost  # Q17
+
+approvals:
+  channel: telegram                      # Q7
+  ticket_ttl_minutes: 30
+  max_price_move_from_ticket: 0.01
+  send_windows_et: [["10:00", "11:30"], ["15:00", "15:45"]]   # Q8
+  token_refresh_reminder_hours: 24       # Schwab refresh token lasts 7 days
+
+llm:
+  provider: anthropic                    # Q10
+  monthly_spend_cap_usd: 50
+
+kill_switch:
+  # Proposal E: cancel all + halt; flatten MEDIUM & HIGH now; LOW only after a
+  # second confirmation showing estimated tax.
+  flatten_immediately: [MEDIUM, HIGH]
+  flatten_requires_second_confirm: [LOW]
+
+# ---------------------------------------------------------------------
+# Tiers
+# ---------------------------------------------------------------------
+tiers:
+  LOW:
+    benchmark: AOR
+    allowed_instruments: [etf]
+    allow_leverage: false
+    allow_short: false
+    allow_inverse_etf: false
+    allow_options: false
+    min_cash: 0.05
+    cash_equivalents: [SGOV, BIL]        # Q15
+    max_drawdown_derisk: 0.10            # de-risk + alert
+    sleeves:                             # weights within the tier; must sum to 1.0
+      VTI:  {weight: 0.20, kind: equity,  themes: [us_equity]}   # AI exposure via look-through
+      RSP:  {weight: 0.10, kind: equity,  themes: [us_equity]}
+      VXUS: {weight: 0.15, kind: equity,  themes: [intl_equity]}
+      IEF:  {weight: 0.15, kind: bond,    themes: [rates]}
+      SCHZ: {weight: 0.10, kind: bond,    themes: [rates]}
+      SCHP: {weight: 0.05, kind: bond,    themes: [rates, inflation]}
+      GLDM: {weight: 0.10, kind: gold,    themes: [gold]}
+      DBMF: {weight: 0.10, kind: managed_futures, themes: [managed_futures]}
+      SGOV: {weight: 0.05, kind: cash,    themes: [cash]}
+    trend_filter:
+      applies_to_kind: equity
+      sma_days: 200
+      band: 0.01                         # must close >1% beyond SMA to flip
+      reduced_weight_factor: 0.5
+      evaluate: month_end
+      emergency_below_sma: 0.08          # halve mid-month if >8% below SMA
+    sleeve_rebalance_relative_band: 0.25
+    sleeve_rebalance_check: quarterly
+
+  MEDIUM:
+    benchmark: SPY
+    allowed_instruments: [stock, etf, inverse_etf]
+    allow_leverage: false
+    allow_short: false                   # shorts only via inverse ETFs
+    allow_inverse_etf: true
+    max_inverse_leverage: 1.0            # 1x inverse only
+    inverse_only_in_regime: hostile
+    allow_options: false                 # except the tail hedge (portfolio.tail_hedge)
+    risk_per_trade: 0.01
+    max_positions: 8
+    max_position_pct: 0.10
+    max_sector_pct: 0.30
+    max_open_risk: 0.06
+    drawdown_size_cut: {at: 0.10, risk_per_trade: 0.005}
+    drawdown_halt: 0.20
+    universe:
+      min_price: 10
+      min_adv_usd: 20000000
+      min_market_cap_usd: 2000000000
+    earnings_hold_max_gap_loss: 0.015    # 90th-pct earnings gap loss <= 1.5% tier
+    setups:
+      M1_trend_pullback: {stop_atr: 2.0, min_stop_atr: 1.5, target_r: 2.0, trail_atr: 3.0, time_limit_days: 60}
+      M2_base_breakout:  {stop_atr: 2.0, min_stop_atr: 1.5, target_r: 2.0, trail_atr: 3.0, time_limit_days: 40}
+      M3_commodity_fundamental: {stop_atr: 2.0, min_stop_atr: 1.5, target_r: 2.0, trail_atr: 3.0, time_limit_days: 90}
+      M4_inverse_hedge:  {stop_atr: 2.0, min_stop_atr: 1.5, target_r: 2.0, trail_atr: 3.0, time_limit_days: 30}
+    phase3_half_size: {risk_per_trade: 0.005, max_position_pct: 0.05}   # Q14
+
+  HIGH:
+    benchmark: QQQ
+    allowed_instruments: [stock, etf, long_option, debit_spread]
+    allow_leverage: false
+    allow_short: false
+    allow_inverse_etf: false
+    allow_options: true
+    allowed_option_structures: [long_call, long_put, call_debit_spread, put_debit_spread]
+    risk_per_trade: 0.02
+    max_positions: 6
+    max_position_pct: 0.20
+    max_open_risk: 0.08
+    daily_loss_limit: 0.04
+    daily_loss_next_day_risk_factor: 0.5
+    drawdown_kill: 0.35
+    kill_cooloff_days: 30
+    options:
+      min_dte: 60
+      max_dte: 180
+      long_delta_min: 0.30
+      long_delta_max: 0.60
+      min_open_interest: 500
+      max_spread_pct_of_mid: 0.10
+      take_half_at_gain: 1.0
+      close_at_dte: 21
+    setups:
+      H1_theme_equity: {stop_atr: 3.0, min_stop_atr: 2.0, target_r: 3.0, trail_atr: 3.0, time_limit_days: 120}
+      H2_defined_risk_option: {time_limit_days: 180}
+      H3_catalyst_option: {time_limit_days: 180}
+    phase_b:                             # futures unlock (Phase 5)
+      min_tier_equity: 10000
+      min_live_months: 6
+
+# ---------------------------------------------------------------------
+# Discovery and process
+# ---------------------------------------------------------------------
+discovery:
+  min_independent_signal_families: 3
+
+process:
+  ticket_required_fields: [thesis, probability, timeframe, counterargument, invalidation,
+                           entry_trigger, stop, target, time_limit, size_math, themes]
+  require_red_team: true
+  min_red_team_score: 0                  # red-team score is informational; risk engine decides
+
+journal:
+  retire_strategy_min_trades: 30         # negative expectancy after 30+ trades -> retire
+
+# ---------------------------------------------------------------------
+# Rollout gates
+# ---------------------------------------------------------------------
+rollout:
+  phase: 1                               # 1 data only | 2 paper | 3 LOW live+MEDIUM half | 4 full | 5 futures
+  phase2_min_months: 3
+  phase2_min_tickets: 20
+  phase2_max_rule_violations: 0
+  phase2_max_execution_bugs: 0

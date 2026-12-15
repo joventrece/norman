@@ -1,0 +1,149 @@
+# Three-Tier Trading Agent — Design
+
+Priorities, in order: **survive, stay disciplined, then grow.**
+
+The agent drafts, checks and journals trades across three Schwab accounts
+(LOW / MEDIUM / HIGH). It **never** places an order without a human tapping
+*Approve*, and a deterministic risk engine can veto anything the LLM proposes.
+
+## 1. Architecture
+
+```mermaid
+flowchart LR
+    subgraph Data["Data layer"]
+        MKT[Schwab quotes/chains<br/>Norgate history]
+        MACRO[FRED · EIA · USDA · CFTC COT<br/>NOAA · calendar]
+        ALT[EDGAR · arXiv · GitHub · USAspending<br/>patents · jobs · trends]
+    end
+    subgraph Signals["Signal / discovery layer"]
+        REG[Regime model]
+        SET[Setup scanners<br/>M1–M4, H1–H3, LOW trend]
+        DISC[Theme discovery<br/>≥3 signal families]
+    end
+    LLM[LLM research agent<br/>drafts thesis tickets<br/>no order access]
+    RT[Red-team agent<br/>argues against, scores]
+    RISK{{Risk engine<br/>deterministic · veto}}
+    APP[Approval service<br/>Telegram · 30-min TTL]
+    EXE[Execution adapter<br/>paper simulator / Schwab live<br/>manual futures]
+    JRN[(Journal<br/>append-only, hash-chained)]
+    REP[Reports · Brier · tax<br/>stress test · dashboards]
+    KILL[[Kill switch]]
+
+    Data --> Signals --> LLM --> RT --> RISK
+    RISK -- approved --> APP -- human Approve --> RISK2{{Risk re-check<br/>at execution}} --> EXE
+    RISK -- rejected --> JRN
+    APP -- declined/expired --> JRN
+    EXE --> JRN --> REP
+    KILL -. cancel all / halt / flatten .-> EXE
+```
+
+**Trust boundaries**
+- The LLM layer has no broker credentials and no network path to the execution adapter.
+- The risk engine runs twice: once before the ticket reaches your phone and again immediately before the order is sent. The second run adds the TTL, price-move, order-window and quote-age checks.
+- Fail closed: missing data, an API error, an unparseable config or a missing approval all mean no trade.
+
+## 2. Decisions log (from clarifying questions, 2026-12-15)
+
+| # | Decision |
+|---|---|
+| Q1 | All three accounts are taxable → full tax-lot, short/long-term and wash-sale tracking. |
+| Q2 | HIGH account has options Level 2+ (checked at startup). |
+| Q3 | No Schwab API app yet → runbook covers the application; Phase 1 uses free data. |
+| Q4 | Paper trading = internal simulator on real Schwab quotes. |
+| Q5 | Futures (Phase B) via **manual entry**: agent drafts, you place, you confirm the fill. |
+| Q6 | Hosted on a small Linux VPS with Docker Compose. |
+| Q7 | Approvals via Telegram, whitelisted chat ID, HMAC-signed buttons. |
+| Q8 | Tickets sent only 10:00–11:30 and 15:00–15:45 ET. |
+| Q9 | Data: free sources + Norgate (survivorship-free history). |
+| Q10 | Claude API, $50/month hard cap. Hitting the cap pauses drafting, never risk checks. |
+| Q11 | Stress test: alert at 20% projected total loss, block risk-adding tickets at 25%. |
+| Q12 | Drawdown on unit-value (time-weighted) NAV. Daily loss vs prior close incl. unrealized. |
+| Q13 | Rebalance drift = 7 absolute percentage points. |
+| Q14 | Phase 3 MEDIUM half size = 0.5% risk/trade, 5% max position. |
+| Q15 | SGOV/BIL count toward LOW's 5% cash floor. |
+| Q16 | Resting GTC stop-market orders placed right after fill. |
+| Q17 | Specific-lot ID, highest cost first. |
+| Q18 | All accounts start from cash. |
+| A | Halted/killed/review tiers get no contributions or rebalance buys until review clears; rebalancing trims overweight tiers into healthy ones only. |
+| B | Theme cap uses full index look-through. |
+| E | Kill switch: cancel all + halt; flatten MEDIUM & HIGH now; LOW only after a second confirm showing estimated tax. |
+| F | FOMC/CPI/NFP/PCE block all entries for 24h; EIA weekly only energy-tagged, WASDE only ag-tagged; earnings blackout 5 trading days unless the thesis is about earnings. |
+| Rules | Tier strategy rules approved as proposed (see §4). |
+| Repo | Code lives in `trader/` in this repo. |
+
+## 3. Configuration: one file, tighten-only
+
+All limits live in `config/limits.yaml`. `trader.config` validates it with
+strict pydantic models at startup:
+- Unknown keys are rejected, so a typo can't silently disable a rule.
+- Hard ceilings from the spec are enforced **in code**. For example, MEDIUM `risk_per_trade` must be ≤ 1%, HIGH `drawdown_kill` ≤ 35%, ticket TTL ≤ 30 min, and `allow_market_orders` must be `false`. The YAML can tighten a limit but never loosen it past the spec. Loosening one requires a code change, which shows up in review and the journal.
+- `mode: live` is rejected unless `rollout.phase >= 3`.
+
+## 4. Strategy rules (approved)
+
+### Portfolio-wide
+- **Regime:** the worst of trend (SPY vs 200-day average), chop (14-day efficiency ratio), volatility (VIX level, VIX/VIX3M) and credit (HYG/IEF vs 100-day average). Size multiplier: benign 1.0, caution 0.5, hostile 0.25. In a hostile regime, no new HIGH longs.
+- **Sizing:** shares = floor(min(risk$ × multiplier ÷ (entry − stop), cap ÷ entry)). The math is printed on every ticket.
+- **Open-risk caps:** MEDIUM 6% of tier, HIGH 8% of tier, 3% of portfolio per theme.
+- **Theme cap:** 25% of the total portfolio per theme, summed across all tiers, with full index look-through. AI tags: ai, semiconductors, power_utilities, datacenter_reit, copper, megacap_index.
+- **Discipline:** no adding below cost or at/below the stop, no widening stops, no risk above the last losing trade's risk.
+- **Tail hedge:** XSP put debit spreads of about 100 days to expiry, roughly 5% / 15% out of the money. Paid by MEDIUM, at most 1.5% of the portfolio per year (checked quarterly).
+- **Stress test:** every Saturday, holdings are re-priced through the 2000–02, 2008, 2020 and 2022 scenarios. Alert at 20%, block at 25%.
+
+### LOW
+- **Sleeves:** VTI 20, RSP 10, VXUS 15, IEF 15, SCHZ 10, SCHP 5, GLDM 10, DBMF 10, SGOV 5.
+- **Trend filter:** checked on the month-end close. An equity sleeve drops to half weight when it closes more than 1% below its 200-day average, and returns at more than 1% above. Emergency mid-month cut if more than 8% below.
+- **Drawdown:** above 10%, no equity buys, de-risk and alert. Full weight returns only with your approval.
+- **Sleeve rebalancing:** ±25% relative band, checked quarterly. New cash goes first.
+- **Benchmark:** AOR.
+
+### MEDIUM
+- **Setups:** M1 trend pullback, M2 base breakout, M3 commodity fundamental, M4 1× inverse hedge (only in a hostile regime).
+- **Limits:** 1% risk per trade, 8 positions, 10% per name, 30% per sector, 6% open risk.
+- **Drawdown:** risk halves to 0.5% at 10%. Halt and review at 20%.
+- **Earnings:** hold only if a 90th-percentile earnings gap costs ≤ 1.5% of the tier.
+- **Benchmark:** SPY.
+
+### HIGH (Phase A)
+- **Setups:** H1 theme equity (3×ATR stop), H2 defined-risk options, H3 catalyst options.
+- **Options rules:** 60–180 days to expiry, open interest ≥ 500, bid/ask spread ≤ 10% of mid, long-option |delta| 0.30–0.60.
+- **Limits:** 2% risk per trade, 6 positions, 20% per name, 8% open risk.
+- **Daily loss:** 4% stops new orders for the day; the next day runs at half risk.
+- **Kill:** 35% drawdown triggers a kill and a 30-day cool-off.
+- **Futures:** locked until Phase 5, the tier is ≥ $10k and 6 live months have passed.
+- **Benchmark:** QQQ.
+
+## 5. Risk engine
+
+`trader.risk.engine.RiskEngine.check(ticket, state, quote, now, stage)`
+returns **all** violated rules as codes. Exits (`reduce` / `close`) are
+always allowed, even when a tier is halted or killed, so the engine can never trap a position.
+
+| Code | Rule |
+|---|---|
+| INCOMPLETE_TICKET, NO_RED_TEAM, UNKNOWN_SETUP | Investment process |
+| GLOBAL_KILL, TIER_HALTED, LOW_DERISK, DRAWDOWN_HALT, DRAWDOWN_KILL, DAILY_LOSS_LIMIT, KILL_COOLOFF | Halts |
+| ROLLOUT_PHASE, FUTURES_LOCKED | Rollout gates |
+| NO_SHORTING, NO_LEVERAGE, INSTRUMENT_NOT_ALLOWED, INVERSE_REGIME, OPTION_* , HOSTILE_REGIME | Instruments |
+| BAD_STOP, RISK_PER_TRADE, MAX_OPEN_RISK, MAX_POSITION, MAX_POSITIONS, SECTOR_CAP, INSUFFICIENT_CASH, MIN_CASH | Sizing |
+| THEME_CAP, THEME_RISK_CAP, AVERAGING_DOWN, SIZE_UP_AFTER_LOSS, WIDENED_STOP, STRESS_BLOCK, TAIL_HEDGE_BUDGET | Portfolio discipline |
+| EVENT_BLACKOUT, EARNINGS_BLACKOUT | Calendar |
+| STALE_DATA, MARKET_ORDER, TICKET_EXPIRED, PRICE_MOVED, OUTSIDE_ORDER_WINDOW | Execution |
+
+## 6. Known limits
+
+- **Backtests:** the LLM thesis and discovery layers can't be backtested honestly, because the model already knows what happened. Backtests cover LOW in full, MEDIUM's systematic setups, and HIGH's mechanical rules on a theme list fixed in advance (labeled illustrative). Phase 2 paper trading is the real test of judgment.
+- **Small accounts:** the MEDIUM 10% cap usually binds before 1% risk, so real risk per trade is often about 0.5%. HIGH's $70 options budget limits it to narrow spreads.
+- **Tail hedge size:** the hedge is small (about one XSP spread per quarter). It's a partial hedge, not full insurance.
+
+## 7. Build plan
+
+1. ✅ Config, domain models, risk engine, violation tests.
+2. Journal (append-only SQLite, hash chain) and unit-value NAV accounting.
+3. Data layer, Phase 1: Schwab market data, Norgate, FRED, EIA, CFTC, calendar. Dashboards.
+4. Regime model, LOW engine, MEDIUM/HIGH scanners, contribution and rebalance planner.
+5. Backtester (shares the risk engine; commissions, slippage, $1k/month contributions).
+6. LLM research and red-team agents.
+7. Telegram approval service, paper simulator, Schwab adapter, kill switch, token-expiry reminder.
+8. Reports: monthly per tier, Brier score, theme log, tax and wash-sale tracking.
+9. Runbook.
