@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
 from trader.config import Limits
@@ -171,3 +172,58 @@ def regime_from_store(store, data_cfg, limits: Limits, now) -> RegimeReading:
         credit = store.series("fred", "BAMLH0A0HYM2")
     return compute_regime(limits, now.date(), close, store.series("fred", "VIXCLS"),
                           store.series("fred", "VXVCLS"), credit, store.series("fred", "T10Y2Y"))
+
+
+def regime_frame(limits: Limits, index_close: pd.Series, vix: pd.Series, vix3m: pd.Series,
+                 credit: pd.Series, max_input_lag_days: int = 5) -> pd.DataFrame:
+    """Vectorized regime for every date in `index_close` (for backtests).
+
+    Same rules as compute_regime(); a test checks they agree. Dates where any
+    input is missing or older than `max_input_lag_days` get regime "unknown",
+    which the backtester treats as "no new entries" (fail closed).
+    """
+    r = limits.regime
+    c = index_close.dropna()
+    idx = c.index
+    sma = c.rolling(r.trend_sma_days).mean()
+    rising = sma > sma.shift(r.trend_slope_days)
+    trend = pd.Series("caution", index=idx)
+    trend[(c >= sma) & rising] = "benign"
+    trend[c < sma] = "hostile"
+    trend[sma.shift(r.trend_slope_days).isna()] = None
+
+    n = r.chop_efficiency_ratio_days
+    path = c.diff().abs().rolling(n).sum()
+    er = ((c - c.shift(n)).abs() / path).where(path > 0, 0.0)
+    chop = pd.Series("caution", index=idx)
+    chop[er > r.chop_benign_above] = "benign"
+    chop[er < r.chop_hostile_below] = "hostile"
+    chop[path.isna()] = None
+
+    def aligned(s: pd.Series) -> pd.Series:
+        s = s.dropna()
+        last_obs = pd.Series(s.index, index=s.index).reindex(idx, method="ffill")
+        vals = s.reindex(idx, method="ffill")
+        stale = (idx.to_series() - last_obs).dt.days > max_input_lag_days
+        return vals.where(~stale & last_obs.notna())
+
+    v, v3 = aligned(vix), aligned(vix3m)
+    ratio = v / v3
+    vol = pd.Series("caution", index=idx)
+    vol[(ratio < r.vix_term_benign_ratio) & (v < r.vix_caution_level)] = "benign"
+    vol[(ratio > r.vix_term_hostile_ratio) | (v > r.vix_hostile_level)] = "hostile"
+    vol[ratio.isna()] = None
+
+    cr = credit.dropna()
+    cr_sma = cr.rolling(r.credit_sma_days).mean()
+    bad = (cr > cr_sma) if r.credit_source == "hy_oas" else (cr < cr_sma)
+    cred_lab = pd.Series(np.where(bad, "hostile", "benign"), index=cr.index).where(cr_sma.notna())
+    cred = aligned(cred_lab.map({"benign": 0.0, "hostile": 2.0})).map({0.0: "benign", 2.0: "hostile"})
+
+    out = pd.DataFrame({"trend": trend, "chop": chop, "vol": vol, "credit": cred})
+    rank = out.apply(lambda col: col.map(RANK))
+    worst = rank.max(axis=1)
+    regime = worst.map({0: "benign", 1: "caution", 2: "hostile"})
+    regime[rank.isna().any(axis=1)] = "unknown"
+    out["regime"] = regime
+    return out

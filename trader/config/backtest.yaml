@@ -1,0 +1,53 @@
+# Backtest assumptions. Risk limits come from limits.yaml unchanged; the
+# backtest runs every candidate through the same RiskEngine as live trading.
+
+start: "2000-01-03"
+end: null                       # null = last date in the data
+
+costs:
+  # Slippage per side, in basis points of the fill price.
+  slippage_bps: {etf: 3, stock: 8, inverse_etf: 5}
+  # Schwab: $0 online stock/ETF commissions; $0.65 per option contract.
+  commission_per_trade: {etf: 0.0, stock: 0.0, inverse_etf: 0.0}
+  regulatory_fee_bps_on_sells: 0.3    # SEC section 31 + FINRA TAF, approximate
+
+execution:
+  # Signals use the close of day t; orders fill on day t+1 (no lookahead).
+  max_gap_from_ticket: 0.01     # skip the entry if day t+1 opens >1% from the ticket price
+                                # (models the live ">1% move expires the ticket" rule)
+  m1_max_chase: 0.005           # M1 buy-stop: no fill above trigger + 0.5%
+
+# Idle cash in every tier earns the 3-month T-bill rate (FRED DGS3MO) minus a
+# haircut, modelling the SGOV/BIL parking allowed by Q15. Set to 0 to disable.
+cash_yield_haircut_bps: 15      # SGOV expense ratio + tracking, approximate
+cash_earns_tbill: true
+
+contributions:
+  day: first_trading_day        # $1,000 arrives on the first trading day of each month
+
+after_halt:
+  # A halted MEDIUM tier or killed HIGH tier needs a human review in live
+  # trading. The backtest can't review, so the tier stays halted (conservative).
+  auto_resume: false
+
+not_modeled:
+  - "Options setups H2/H3 and the XSP tail hedge (no historical option prices in the data budget)"
+  - "LLM thesis quality and the red-team agent (can't be backtested without lookahead)"
+  - "Historical earnings and macro calendars, unless supplied (blackouts are skipped otherwise)"
+  - "Taxes (returns are pre-tax; realized gains are reported short- vs long-term)"
+  - "Futures (Phase 5)"
+
+# Older funds used to extend young LOW sleeves (and benchmarks) back in time.
+# Returns of the first available proxy are spliced in before the fund's first
+# date. TBILL = synthetic T-bill index from FRED DGS3MO.
+# DBMF has no managed-futures ETF before 2019, so it is held as T-bills before
+# then; the report shows how much of each series is proxied.
+proxies:
+  SGOV: [BIL, TBILL]
+  BIL:  [TBILL]
+  GLDM: [GLD]
+  VXUS: [VEU, EFA]
+  SCHZ: [AGG]
+  SCHP: [TIP]
+  DBMF: [TBILL]
+  AOR:  []

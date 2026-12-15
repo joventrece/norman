@@ -199,19 +199,45 @@ always allowed, even when a tier is halted or killed, so the engine can never tr
 - **H2/H3:** a long option nearest delta 0.45 and about 120 days to expiry, or a debit spread if one option exceeds the budget. Every leg *and* the combined spread must pass the liquidity rules. For H3, the expiry must be at least 7 days after the catalyst.
 - **Earnings date:** stocks without a known earnings date are skipped (the engine would reject them anyway).
 
-## 10. Known limits
+## 10. Backtester
+
+`python -m trader.backtest [--start] [--end] [--out data/backtest]` runs all three tiers day by day from the local data store. Assumptions are in `config/backtest.yaml`; risk limits come from `limits.yaml` unchanged.
+
+- **No lookahead:** signals use day *t*'s close; orders fill on day *t+1*, at the open or at a stop/trigger inside that day's range. A test changes every price after a date and checks that nothing before it moves.
+- **Same rules as live:** every entry, LOW included, goes through the same `RiskEngine`. Rejections are counted by rule code. MEDIUM/HIGH tickets get placeholder thesis and red-team text, because the LLM layer can't be backtested honestly.
+- **Execution:** slippage per side is 3 bps for ETFs, 8 for stocks and 5 for inverse ETFs. Commissions are $0, with a 0.3 bp regulatory fee on sells. No margin: a buy is cut to what cash pays for.
+  - A MEDIUM/HIGH entry lapses if the next open is more than 1% from the ticket price, mirroring the live expiry rule.
+  - M1 is a buy-stop with at most 0.5% chase.
+  - LOW rule trades fill at the next open; live, an expired LOW ticket is reissued at the next window.
+- **Exits:** a gap through the stop fills at the open; a stop touched intraday fills at the stop. Half the position comes off at the target, then a chandelier trail that only ratchets up. Time limits sell at the next open.
+- **Halts and kills:** MEDIUM halts at 20% drawdown and HIGH is killed and flattened at 35%. The backtest can't hold a human review, so they stay off.
+- **Contributions:** $35k on day 1, then $1,000 on each month's first trading day. They are routed by the live `allocate_contribution()` and recorded in unit-value ledgers, so deposits never count as returns.
+- **Cash:** idle cash earns the last known 3-month T-bill rate minus 15 bp, standing in for SGOV/BIL parking (Q15).
+- **Taxes:** sales use highest-cost lots first; realized gains are reported short-term vs long-term, pre-tax.
+- **Young ETFs:** they are extended back with proxy returns, scaled to join without a jump:
+  - SGOV ← BIL ← T-bills; GLDM ← GLD; VXUS ← VEU ← EFA; SCHZ ← AGG; SCHP ← TIP.
+  - DBMF ← T-bills: there is no managed-futures ETF before 2019, which understates that sleeve.
+  - The report shows what share of each series is real fund data.
+- **Report:** per tier and TOTAL: final equity, contributions vs market gain, CAGR (time-weighted), max drawdown, volatility, Sharpe, worst day.
+  - Benchmarks: AOR (LOW), SPY (MEDIUM), QQQ (HIGH).
+  - Trade stats per tier and per setup: win rate, average win/loss, expectancy in $ and R, profit factor, and a retire flag for negative expectancy after 30+ trades.
+  - Also: costs, T-bill interest, rejection counts, regime share and halt/kill events.
+  - Files: `report.md`, `report.json`, `fills.csv`, `trades.csv`, `equity.csv`.
+- **Not modeled:** options setups H2/H3 and the XSP tail hedge (no option history), LLM judgment, futures, and taxes. Earnings and macro blackouts apply only if a historical calendar is supplied. Stock setups need Sharadar TICKERS/earnings metadata, which isn't wired in yet; until it is, only ETF setups (LOW, M2 on ETFs, M4) trade.
+
+## 11. Known limits
 
 - **Backtests:** the LLM thesis and discovery layers can't be backtested honestly, because the model already knows what happened. Backtests cover LOW in full, MEDIUM's systematic setups, and HIGH's mechanical rules on a theme list fixed in advance (labeled illustrative). Phase 2 paper trading is the real test of judgment.
 - **Small accounts:** the MEDIUM 10% cap usually binds before 1% risk, so real risk per trade is often about 0.5%. HIGH's $70 options budget limits it to narrow spreads.
 - **Tail hedge size:** the hedge is small (about one XSP spread per quarter). It's a partial hedge, not full insurance.
 
-## 11. Build plan
+## 12. Build plan
 
 1. ✅ Config, domain models, risk engine, violation tests.
 2. ✅ Journal (append-only SQLite, hash chain) and unit-value NAV accounting.
 3. ✅ Data layer, Phase 1: FRED, CFTC, EIA, Sharadar/CSV prices, macro calendar, freshness checks. (Schwab quotes after API approval; dashboards next.)
 4. ✅ Regime model, LOW engine, tier contribution and rebalance planner, MEDIUM (M1–M4) and HIGH (H1–H3) scanners.
-5. Backtester (shares the risk engine; commissions, slippage, $1k/month contributions).
+5. ✅ Backtester (shares the risk engine; slippage, fees, $1k/month contributions, proxies, T-bill cash). Real results await Sharadar data.
 6. LLM research and red-team agents.
 7. Telegram approval service, paper simulator, Schwab adapter, kill switch, token-expiry reminder.
 8. Reports: monthly per tier, Brier score, theme log, tax and wash-sale tracking.

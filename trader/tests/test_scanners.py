@@ -187,6 +187,15 @@ def test_m4_only_in_hostile_regime_with_index_downtrend(limits, uni):
     assert scan_m4(limits, uni, state("hostile"), sh, sh_df, spy_up) is None
 
 
+def test_m4_without_theme_metadata_still_passes_risk(limits, uni):
+    """A hedge ETF with no theme tags gets 'hedge_index', so the ticket isn't INCOMPLETE."""
+    sh = SymbolInfo("SH", "inverse_etf")
+    c = scan_m4(limits, uni, state("hostile"), sh, frame([30 + 0.02 * i for i in range(60)]),
+                frame([600 - 0.5 * i for i in range(260)]))
+    assert c.themes == ["hedge_index"]
+    assert approve(limits, c, state("hostile")).approved
+
+
 # ------------------------------------------------------------ universe and earnings
 def test_universe_filters(limits):
     df = frame([50.0] * 30)

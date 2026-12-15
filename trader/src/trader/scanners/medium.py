@@ -16,6 +16,7 @@ engine's own sizing functions, so a candidate never exceeds what the engine allo
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -101,11 +102,12 @@ def scan_m1(limits: Limits, uni: Universe, state: PortfolioState, info: SymbolIn
 def find_base(df: pd.DataFrame, min_days: int, max_depth: float) -> tuple[int, float, float] | None:
     """Longest window (>= min_days, ending yesterday) whose depth is within max_depth.
     Returns (length, base_high, base_low)."""
-    hist = df.iloc[:-1]
+    hi_arr = df["high"].to_numpy(float)[:-1][::-1]        # yesterday first
+    lo_arr = df["low"].to_numpy(float)[:-1][::-1]
+    run_hi, run_lo = np.maximum.accumulate(hi_arr), np.minimum.accumulate(lo_arr)
     best = None
-    for n in range(min_days, min(len(hist), 260) + 1, 5):
-        w = hist.iloc[-n:]
-        hi, lo = float(w["high"].max()), float(w["low"].min())
+    for n in range(min_days, min(len(hi_arr), 260) + 1, 5):
+        hi, lo = float(run_hi[n - 1]), float(run_lo[n - 1])
         if (hi - lo) / hi <= max_depth:
             best = (n, hi, lo)
         else:
@@ -118,6 +120,10 @@ def scan_m2(limits: Limits, uni: Universe, state: PortfolioState, info: SymbolIn
     p, rules = uni.params, limits.tiers.MEDIUM.setups["M2_base_breakout"]
     if len(df) < max(60, p.base_min_days + 2):
         return None
+    close, vol = float(df["close"].iloc[-1]), float(df["volume"].iloc[-1])
+    avg_vol = float(df["volume"].iloc[-51:-1].mean())
+    if vol < p.breakout_volume_mult * avg_vol or close <= float(df["high"].iloc[-p.base_min_days - 1:-1].max()):
+        return None                                       # cheap checks first: no breakout today
     base = find_base(df, p.base_min_days, p.base_max_depth)
     if base is None:
         return None
@@ -212,6 +218,8 @@ def scan_m4(limits: Limits, uni: Universe, state: PortfolioState, info: SymbolIn
     a = float(ind.atr(df).iloc[-1])
     entry = float(df["close"].iloc[-1])
     stop = atr_stop(entry, a, rules.stop_atr, rules.min_stop_atr)
+    if not info.themes:                  # a hedge still needs a theme so caps and the journal see it
+        info = replace(info, themes=("hedge_index",))
     return _finish(limits, state, "M4_inverse_hedge", info, df, entry, stop,
                    f"Hostile regime and {uni.index_hedges[info.symbol]} below its 200-day average; limit near {entry:.2f}",
                    {"index": uni.index_hedges[info.symbol], "index_close": float(ic.iloc[-1]),

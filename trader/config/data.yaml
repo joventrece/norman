@@ -55,6 +55,8 @@ prices:
   max_age_bdays: 2
   # Core symbols the regime model, LOW tier and benchmarks need every day.
   core: [SPY, QQQ, AOR, VTI, RSP, VXUS, IEF, SCHZ, SCHP, GLDM, DBMF, SGOV, BIL, HYG, SH, PSQ]
+  # Older funds used only to extend young LOW sleeves back in time for backtests.
+  backtest_proxies: [GLD, VEU, EFA, AGG, TIP]
 
 calendar:
   manual_file: config/calendar.yaml
