@@ -1,8 +1,11 @@
 # Manual calendar entries and overrides (America/New_York times).
 #
 # Use this for anything the automated sources can't fetch:
+#   - CPI and jobs-report (NFP) dates: REQUIRED. BLS blocks automated access and
+#     FRED's calendar only lists past releases for these, so copy the year's
+#     schedule from bls.gov/schedule (about 12 + 12 dates, once a year).
 #   - WASDE dates (USDA publishes the year's schedule each autumn)
-#   - CPI / jobs report dates if FRED_API_KEY isn't set (BLS blocks automated access)
+#   - PCE dates beyond the next one (FRED/BEA only show the next release)
 #   - EIA holiday shifts: cancel the rule-generated slot and add the real one
 #
 # Until WASDE dates are entered here, agriculture-tagged tickets are blocked

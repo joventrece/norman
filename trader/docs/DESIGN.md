@@ -155,7 +155,8 @@ always allowed, even when a tier is halted or killed, so the engine can never tr
 | Crude, gasoline, distillate stocks; natgas storage | EIA API v2 | `EIA_API_KEY` | M3 inventory vs 5-yr seasonal |
 | Daily OHLCV, survivorship-free | Sharadar SEP/SFP (or CSV import) | `NASDAQ_DATA_LINK_API_KEY` | Indicators, LOW trend filter, backtests |
 | FOMC dates | federalreserve.gov (parsed) | none | Blackouts |
-| CPI, NFP, PCE dates | FRED release calendar; BEA page for PCE; manual file | `FRED_API_KEY` | Blackouts |
+| CPI, NFP dates | `config/calendar.yaml` (manual, from BLS; FRED lists past dates only) | none | Blackouts |
+| PCE dates | BEA page + FRED release calendar (next release only) + manual file | `FRED_API_KEY` | Blackouts |
 | EIA weekly report slots | Rule (Wed/Thu 10:30 ET) + manual holiday shifts | none | Energy blackouts |
 | WASDE dates | `config/calendar.yaml` (manual) | none | Ag blackouts |
 
@@ -181,18 +182,35 @@ always allowed, even when a tier is halted or killed, so the engine can never tr
 
 **Tier allocation** (`trader.allocation`): each deposit fills the most underweight healthy tier first. If no tier is underweight, it's split 60/30/10. Halted, killed, review or de-risked tiers are skipped (Proposal A). A full rebalance triggers at more than 7pp drift, only trims into healthy tiers, and always carries a tax-review note.
 
-## 9. Known limits
+## 9. MEDIUM and HIGH scanners
+
+`trader.scanners.medium` and `trader.scanners.high` turn price, COT and inventory data into **candidates**. A candidate carries the setup, entry, stop, target, entry trigger, objective invalidation, time limit, exit plan, the signals that fired, and the size with its math. Sizing uses the risk engine's own sizing functions, so a candidate never exceeds what the engine allows.
+
+`Candidate.to_draft_ticket()` leaves thesis, probability, counterargument and red-team blank. The risk engine rejects the draft as `INCOMPLETE_TICKET` until the research and red-team agents fill them in.
+
+- **M1:** trend pullback to the 20-day EMA; RS top 30%; entry on a reclaim of today's high.
+- **M2:** 7+ week base, depth ≤ 25%, breakout on ≥ 1.5× volume. Stop is the closer of the base midpoint and 2×ATR, but at least 1.5×ATR.
+- **M3:** needs 2 of 4 signals, plus a close above the 50-day average.
+  - Signals: curve, commercials at a 3-year extreme (≥ 90th percentile), inventories ≥ 1 SD below the 5-year same-week norm, weather.
+  - Curve and weather data aren't wired yet, so they count as "not met". In practice that means COT *and* inventories must both agree.
+  - The commodity → ETF map is in `config/universe.yaml`.
+- **M4:** 1× inverse only, hostile regime only, and only while the index is below its 200-day average.
+- **H1:** the theme must have ≥ 3 signal families and a passed price check; then a close above the 50-day average or a 50-day breakout; 3×ATR stop.
+- **H2/H3:** a long option nearest delta 0.45 and about 120 days to expiry, or a debit spread if one option exceeds the budget. Every leg *and* the combined spread must pass the liquidity rules. For H3, the expiry must be at least 7 days after the catalyst.
+- **Earnings date:** stocks without a known earnings date are skipped (the engine would reject them anyway).
+
+## 10. Known limits
 
 - **Backtests:** the LLM thesis and discovery layers can't be backtested honestly, because the model already knows what happened. Backtests cover LOW in full, MEDIUM's systematic setups, and HIGH's mechanical rules on a theme list fixed in advance (labeled illustrative). Phase 2 paper trading is the real test of judgment.
 - **Small accounts:** the MEDIUM 10% cap usually binds before 1% risk, so real risk per trade is often about 0.5%. HIGH's $70 options budget limits it to narrow spreads.
 - **Tail hedge size:** the hedge is small (about one XSP spread per quarter). It's a partial hedge, not full insurance.
 
-## 10. Build plan
+## 11. Build plan
 
 1. ✅ Config, domain models, risk engine, violation tests.
 2. ✅ Journal (append-only SQLite, hash chain) and unit-value NAV accounting.
 3. ✅ Data layer, Phase 1: FRED, CFTC, EIA, Sharadar/CSV prices, macro calendar, freshness checks. (Schwab quotes after API approval; dashboards next.)
-4. ✅ Regime model, LOW engine, tier contribution and rebalance planner. (MEDIUM/HIGH scanners next.)
+4. ✅ Regime model, LOW engine, tier contribution and rebalance planner, MEDIUM (M1–M4) and HIGH (H1–H3) scanners.
 5. Backtester (shares the risk engine; commissions, slippage, $1k/month contributions).
 6. LLM research and red-team agents.
 7. Telegram approval service, paper simulator, Schwab adapter, kill switch, token-expiry reminder.

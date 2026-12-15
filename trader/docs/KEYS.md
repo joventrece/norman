@@ -24,7 +24,9 @@ A template with every variable is in `trader/.env.example`.
 4. The 32-character key appears immediately. Set it as `FRED_API_KEY`.
 
 Plain FRED series (VIX, yields and so on) need no key. The key is only used
-for the release calendar, which fills in CPI, jobs-report and PCE dates.
+for the release calendar. FRED only lists past CPI and jobs-report dates plus
+the next PCE date, so **future CPI and NFP dates still have to be entered in
+`config/calendar.yaml`** from BLS's published schedule.
 
 ## 2. EIA (free, about 2 minutes)
 

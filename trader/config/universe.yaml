@@ -1,0 +1,44 @@
+# Scanner universes and mappings. Risk LIMITS stay in limits.yaml; this file
+# only says which instruments each setup looks at.
+
+# Setup M3 (commodity fundamental): what each commodity's signals map to.
+# inventory_bullish: "low" = inventories well BELOW the 5-year seasonal norm is bullish.
+commodities:
+  crude:    {cot: "067651", inventories: [WCESTUS1, WGTSTUS1, WDISTUS1], inventory_bullish: low,
+             instruments: [USO, XLE, XOP], tags: [energy]}
+  natgas:   {cot: "023651", inventories: [NW2_EPG0_SWO_R48_BCF], inventory_bullish: low,
+             instruments: [UNG], tags: [energy]}
+  gold:     {cot: "088691", inventories: [], inventory_bullish: low, instruments: [GLD, GDX], tags: [gold, metals]}
+  silver:   {cot: "084691", inventories: [], inventory_bullish: low, instruments: [SLV, SIL], tags: [metals]}
+  copper:   {cot: "085692", inventories: [], inventory_bullish: low, instruments: [CPER, COPX],
+             tags: [metals, copper]}
+  corn:     {cot: "002602", inventories: [], inventory_bullish: low, instruments: [CORN], tags: [agriculture]}
+  soybeans: {cot: "005602", inventories: [], inventory_bullish: low, instruments: [SOYB], tags: [agriculture]}
+  wheat:    {cot: "001602", inventories: [], inventory_bullish: low, instruments: [WEAT], tags: [agriculture]}
+
+# Setup M4: 1x inverse ETF -> the index it hedges.
+index_hedges: {SH: SPY, PSQ: QQQ}
+
+# Setup H1: liquidity floor so HIGH-tier orders can actually fill.
+# (Not one of the approved risk limits; a scanner filter. Raise or lower freely.)
+high_universe:
+  min_price: 3
+  min_adv_usd: 2000000
+
+# Scanner parameters (from the approved setup rules).
+params:
+  rs_lookback_days: 126          # 6-month relative strength
+  rs_min_percentile: 70          # top 30%
+  pullback_lookback_days: 3      # a low touched the 20-day EMA within this many days
+  swing_low_days: 10
+  max_stop_atr: 3.5              # skip setups whose structural stop is wider than this
+  base_min_days: 35              # 7 weeks
+  base_max_depth: 0.25
+  breakout_volume_mult: 1.5
+  cot_window_weeks: 156          # 3 years
+  cot_extreme_high: 90
+  cot_extreme_low: 10
+  inventory_z: 1.0
+  m3_min_signals: 2
+  option_target_dte: 120
+  option_target_delta: 0.45

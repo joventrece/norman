@@ -69,7 +69,10 @@ calendar:
     EIA_PETROLEUM_WEEKLY: "10:30"
     EIA_NATGAS_WEEKLY: "10:30"
     WASDE: "12:00"
-  fred_release_ids:             # FRED release calendar (api.stlouisfed.org, needs FRED_API_KEY)
+  # FRED release calendar (api.stlouisfed.org, needs FRED_API_KEY). Checked live 2026-12-15:
+  # IDs are right, but FRED only lists PAST dates for CPI/NFP and the NEXT date for PCE.
+  # Future CPI/NFP dates must be entered in calendar.yaml.
+  fred_release_ids:
     CPI: 10
     NFP: 50                     # Employment Situation
     PCE: 54                     # Personal Income and Outlays
